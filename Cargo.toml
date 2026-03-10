@@ -1,0 +1,65 @@
+[package]
+name = "webperf-cli"
+version = "0.2.0"
+edition = "2021"
+
+[[bin]]
+name = "webperf"
+path = "src/main.rs"
+
+[dependencies]
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
+
+# CLI
+clap = { version = "4", features = ["derive"] }
+
+# HTTP client
+reqwest = { version = "0.12", features = ["gzip", "brotli", "deflate", "rustls-tls"] }
+
+# Browser automation via CDP
+chromiumoxide = { version = "0.7", features = ["tokio-runtime"] }
+futures = "0.3"
+
+# HTML parsing
+scraper = "0.22"
+
+# DNS resolution with timing
+trust-dns-resolver = "0.23"
+
+# TLS inspection
+rustls = "0.23"
+tokio-rustls = "0.26"
+webpki-roots = "0.26"
+
+# Terminal UI
+colored = "2"
+indicatif = "0.17"
+comfy-table = "7"
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# URL parsing
+url = "2"
+
+# Timing
+instant = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+
+# Config file
+toml = "0.8"
+
+# Error handling
+anyhow = "1"
+thiserror = "2"
+
+# File system
+dirs = "5"
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = true
