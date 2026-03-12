@@ -21,6 +21,11 @@ impl Renderer {
                         println!("  {} {}", "◉".yellow(), name.white().bold());
                     }
                 }
+                ProbeEvent::WarmingUp(name) => {
+                    if !self.json_mode {
+                        println!("  {} {} {}", "🔄".to_string(), name.white(), "(warming cache…)".dimmed());
+                    }
+                }
                 ProbeEvent::Completed(result) => {
                     if self.json_mode {
                         if let Ok(json) = serde_json::to_string(&result) {

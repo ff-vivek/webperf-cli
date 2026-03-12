@@ -83,6 +83,34 @@ pub async fn capture(
     }
 }
 
+/// Scan the screenshot directory and return metadata for all captured PNGs.
+pub fn collect_screenshot_entries() -> Option<Vec<crate::types::ScreenshotEntry>> {
+    let dir = get_dir()?;
+    let mut entries = Vec::new();
+    if let Ok(read_dir) = std::fs::read_dir(dir) {
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("png") {
+                let filename = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
+                // Parse "00123ms-probe-label" format
+                let parts: Vec<&str> = filename.splitn(3, '-').collect();
+                let elapsed_ms = parts.first()
+                    .and_then(|p| p.strip_suffix("ms"))
+                    .and_then(|p| p.parse::<u64>().ok())
+                    .unwrap_or(0);
+                let label = if parts.len() >= 3 { parts[2].to_string() } else { filename.clone() };
+                entries.push(crate::types::ScreenshotEntry {
+                    path: path.to_string_lossy().to_string(),
+                    label,
+                    elapsed_ms,
+                });
+            }
+        }
+    }
+    entries.sort_by_key(|e| e.elapsed_ms);
+    if entries.is_empty() { None } else { Some(entries) }
+}
+
 /// Generate an HTML contact sheet from all captured screenshots.
 /// Saved as `filmstrip.html` in the screenshots directory.
 pub fn generate_filmstrip(screenshots: &[CapturedScreenshot], url: &str) -> Option<PathBuf> {

@@ -1,4 +1,5 @@
 use crate::probes::Probe;
+use crate::warm;
 use crate::types::{MetricResult, MetricValue, ProbeResult, Score};
 use crate::utils::metrics::make_metric;
 use anyhow::Result;
@@ -70,7 +71,16 @@ impl Probe for ThirdPartyProbe {
             }).observe({type: 'resource', buffered: true});
         "#).await.ok();
 
-        // Load page normally (baseline)
+        // Warm mode: pre-load to fill cache
+        if warm::is_enabled() {
+            warm::notify_warming(self.name());
+            page.goto(url).await?;
+            tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+            page.goto("about:blank").await?;
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+
+        // Load page (baseline or cached)
         page.goto(url).await?;
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
 

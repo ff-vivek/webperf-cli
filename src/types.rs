@@ -69,6 +69,14 @@ pub struct ProbeResult {
     pub error: Option<String>,
 }
 
+/// A screenshot captured during analysis
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenshotEntry {
+    pub path: String,
+    pub label: String,
+    pub elapsed_ms: u64,
+}
+
 /// Overall analysis result
 #[derive(Debug, Clone, Serialize)]
 pub struct AnalysisResult {
@@ -78,7 +86,11 @@ pub struct AnalysisResult {
     pub overall_score: f64,
     pub grade: String,
     pub recommendations: Vec<Recommendation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai_recommendations: Option<Vec<crate::ai_recs::AiRecommendation>>,
     pub waterfall: Option<Vec<WaterfallEntry>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screenshots: Option<Vec<ScreenshotEntry>>,
 }
 
 /// A prioritized recommendation

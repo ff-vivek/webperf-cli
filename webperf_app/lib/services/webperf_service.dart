@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:path_provider/path_provider.dart';
 import '../models/analysis_result.dart';
 
 class WebPerfService {
@@ -15,6 +16,17 @@ class WebPerfService {
     bool wcag = false,
     String? wcagLevel,
     String? throttle,
+    bool ai = false,
+    String aiModel = 'claude-sonnet-4-6',
+    String aiDetail = 'standard',
+    String flutterMode = 'auto', // 'auto', 'force', 'skip'
+    bool crawl = false,
+    int crawlDepth = 2,
+    int crawlMaxPages = 5,
+    int timeout = 30,
+    int? budget,
+    String? region,
+    bool warm = false,
   }) async {
     final args = <String>[url, '--json'];
     if (probes != null && probes.isNotEmpty) {
@@ -28,6 +40,36 @@ class WebPerfService {
     if (throttle != null && throttle.isNotEmpty && throttle != 'none') {
       args.addAll(['--throttle', throttle]);
     }
+    if (ai) {
+      args.add('--ai');
+      if (aiModel != 'claude-sonnet-4-6') {
+        args.addAll(['--ai-model', aiModel]);
+      }
+      if (aiDetail != 'standard') {
+        args.addAll(['--ai-detail', aiDetail]);
+      }
+    }
+    if (flutterMode == 'force') args.add('--flutter');
+    if (flutterMode == 'skip') args.add('--no-flutter');
+    if (crawl) {
+      args.add('--crawl');
+      if (crawlDepth != 2) args.addAll(['--depth', crawlDepth.toString()]);
+      if (crawlMaxPages != 5) {
+        args.addAll(['--max-pages', crawlMaxPages.toString()]);
+      }
+    }
+    if (timeout != 30) args.addAll(['--timeout', timeout.toString()]);
+    if (budget != null) args.addAll(['--budget', budget.toString()]);
+    if (region != null && region.isNotEmpty) {
+      args.addAll(['--region', region]);
+    }
+    if (warm) args.add('--warm');
+
+    // Always capture screenshots to a temp directory
+    final tempDir = await getTemporaryDirectory();
+    final screenshotDir = Directory('${tempDir.path}/webperf_screenshots_${DateTime.now().millisecondsSinceEpoch}');
+    await screenshotDir.create(recursive: true);
+    args.addAll(['--screenshots', screenshotDir.path]);
 
     final webperfPath = _findWebperf();
 
@@ -43,11 +85,10 @@ class WebPerfService {
     // Collect stdout; stderr we discard (it's progress/colour output)
     final stdoutFuture = process.stdout.transform(utf8.decoder).join();
     // Drain stderr to avoid blocking
-    process.stderr.drain<List<int>>();
+    process.stderr.listen((_) {}).asFuture();
 
-    final results = await Future.wait([stdoutFuture, process.exitCode]);
-    final stdout = results[0] as String;
-    final exitCode = results[1] as int;
+    final stdout = await stdoutFuture;
+    final exitCode = await process.exitCode;
 
     if (exitCode != 0 && stdout.trim().isEmpty) {
       throw WebPerfRunException(

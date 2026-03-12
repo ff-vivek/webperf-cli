@@ -105,7 +105,9 @@ impl Crawler {
                 overall_score: score,
                 grade,
                 recommendations,
+                ai_recommendations: None,
                 waterfall: None,
+                screenshots: None,
             };
 
             if !self.json_mode {

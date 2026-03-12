@@ -1,4 +1,5 @@
 use crate::probes::Probe;
+use crate::warm;
 use crate::types::{MetricResult, MetricValue, ProbeResult, Score, WaterfallEntry};
 use crate::utils::metrics::make_metric;
 use anyhow::Result;
@@ -96,6 +97,18 @@ impl Probe for WaterfallProbe {
                 }
             }).observe({type: 'navigation', buffered: true});
         "#).await.ok();
+
+        // Warm mode: load once to fill cache, then reset and measure
+        if warm::is_enabled() {
+            warm::notify_warming(self.name());
+            page.goto(url).await?;
+            // Wait for full page load so all resources are cached
+            tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+            page.goto("about:blank").await?;
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            // Reset waterfall collector
+            page.evaluate("window.__waterfall = [];").await.ok();
+        }
 
         page.goto(url).await?;
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;

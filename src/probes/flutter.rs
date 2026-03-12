@@ -2,6 +2,7 @@ use crate::probes::Probe;
 use crate::screenshots;
 use crate::stability;
 use crate::throttle;
+use crate::warm;
 use crate::types::{MetricResult, MetricValue, ProbeResult, Score};
 use crate::utils::metrics::{make_metric, make_metric_with_rec, make_text_metric};
 use anyhow::Result;
@@ -198,9 +199,50 @@ const FLUTTER_COLLECT: &str = r#"
         let mainDartSize = 0, mainDartDuration = 0;
         let largestFont = { name: '', size: 0 };
 
+        // New check variables
+        let deferredChunks = 0;
+        let materialIconsSize = 0;
+        let materialIconsFound = false;
+        let mainDartCached = false;
+        let wasmCached = false;
+        let canvaskitSource = 'unknown';
+        let compileTarget = 'dart2js';
+        const hashPattern = /[.-][a-f0-9]{8,}\.(js|wasm|mjs)/;
+        let hasHashedFilenames = false;
+
         for (const r of resources) {
             totalTransfer += r.transferSize || 0;
             const name = r.name.split('/').pop() || r.name;
+
+            // Deferred loading detection
+            if (r.name.includes('.part.js')) deferredChunks++;
+
+            // Material Icons detection
+            if (r.name.toLowerCase().includes('materialicons') || r.name.toLowerCase().includes('material-icons')) {
+                materialIconsSize = r.transferSize || r.decodedBodySize || 0;
+                materialIconsFound = true;
+            }
+
+            // Cache detection
+            if ((r.name.includes('main.dart.js') || r.name.includes('main.dart.mjs')) && r.transferSize === 0) mainDartCached = true;
+            if (r.name.includes('.wasm') && r.transferSize === 0) wasmCached = true;
+
+            // Hash-based filenames
+            if (hashPattern.test(r.name)) hasHashedFilenames = true;
+
+            // CanvasKit CDN vs self-hosted
+            if (r.name.includes('canvaskit') && r.name.includes('.wasm')) {
+                if (r.name.includes('gstatic.com') || r.name.includes('unpkg.com') || r.name.includes('cdn')) {
+                    canvaskitSource = 'cdn';
+                } else {
+                    canvaskitSource = 'self-hosted';
+                }
+            }
+
+            // Compile target detection
+            if (r.name.includes('main.dart.mjs') || r.name.includes('.wasm')) {
+                if (r.name.includes('main.dart.mjs')) compileTarget = 'dart2wasm';
+            }
 
             if (r.name.includes('.wasm')) {
                 wasmSize = r.decodedBodySize || r.transferSize || 0;
@@ -227,6 +269,58 @@ const FLUTTER_COLLECT: &str = r#"
                 }
             }
         }
+
+        // Pre-Flutter loading experience check
+        const preFlutterElements = document.querySelectorAll('body > *:not(script):not(flutter-view):not(flt-glass-pane)');
+        let hasLoadingIndicator = false;
+        let hasSplashScreen = false;
+        for (const el of preFlutterElements) {
+            const html = el.innerHTML?.toLowerCase() || '';
+            const tag = el.tagName?.toLowerCase() || '';
+            if (html.includes('loading') || html.includes('spinner') || html.includes('loader') || tag === 'progress') hasLoadingIndicator = true;
+            if (el.querySelector('img') || el.querySelector('svg') || html.includes('splash')) hasSplashScreen = true;
+        }
+        const hasNoscript = !!document.querySelector('noscript');
+
+        // Resource preloading check
+        const preloadLinks = Array.from(document.querySelectorAll('link[rel="preload"]'));
+        const preloadHrefs = preloadLinks.map(l => l.href);
+        const hasMainDartPreload = preloadHrefs.some(h => h.includes('main.dart'));
+        const hasWasmPreload = preloadHrefs.some(h => h.includes('.wasm'));
+        const hasCanvaskitPreload = preloadHrefs.some(h => h.includes('canvaskit'));
+        const preloadCount = preloadLinks.length;
+
+        // Flutter semantics / accessibility check
+        const hasSemanticsHost = !!document.querySelector('flt-semantics-host');
+        let semanticsNodeCount = 0;
+        if (hasSemanticsHost) {
+            const host = document.querySelector('flt-semantics-host');
+            semanticsNodeCount = host.querySelectorAll('*').length;
+        }
+        if (!hasSemanticsHost) {
+            for (const el of document.querySelectorAll('flutter-view, flt-glass-pane')) {
+                if (el.shadowRoot) {
+                    const sh = el.shadowRoot.querySelector('flt-semantics-host');
+                    if (sh) {
+                        semanticsNodeCount = sh.querySelectorAll('*').length;
+                    }
+                }
+            }
+        }
+        const semanticsEnabled = hasSemanticsHost || semanticsNodeCount > 0;
+
+        // URL strategy check
+        const currentUrl = window.location.href;
+        const hasHashRouting = currentUrl.includes('#/') || currentUrl.includes('#!');
+        const baseHref = document.querySelector('base')?.href || '';
+
+        // SEO content check
+        const metaDesc = document.querySelector('meta[name="description"]')?.content || '';
+        const metaOG = document.querySelector('meta[property="og:title"]')?.content || '';
+        const noscriptText = document.querySelector('noscript')?.textContent || '';
+        const titleText = document.title || '';
+        const hasSeoContent = (metaDesc.length > 10) || (metaOG.length > 0) || (noscriptText.length > 20);
+        const hasNoscriptFallback = noscriptText.length > 20;
 
         // Detect renderer type
         let renderer = 'unknown';
@@ -291,6 +385,31 @@ const FLUTTER_COLLECT: &str = r#"
 
             // Infrastructure
             hasSW: hasSW,
+
+            // New checks
+            deferredChunks: deferredChunks,
+            hasLoadingIndicator: hasLoadingIndicator,
+            hasSplashScreen: hasSplashScreen,
+            hasNoscript: hasNoscript,
+            preFlutterElementCount: preFlutterElements.length,
+            hasMainDartPreload: hasMainDartPreload,
+            hasWasmPreload: hasWasmPreload,
+            hasCanvaskitPreload: hasCanvaskitPreload,
+            preloadCount: preloadCount,
+            materialIconsFound: materialIconsFound,
+            materialIconsSize: materialIconsSize,
+            semanticsEnabled: semanticsEnabled,
+            semanticsNodeCount: semanticsNodeCount,
+            mainDartCached: mainDartCached,
+            wasmCached: wasmCached,
+            hasHashedFilenames: hasHashedFilenames,
+            compileTarget: compileTarget,
+            hasHashRouting: hasHashRouting,
+            baseHref: baseHref,
+            hasSeoContent: hasSeoContent,
+            hasNoscriptFallback: hasNoscriptFallback,
+            titleText: titleText,
+            canvaskitSource: canvaskitSource,
         });
     })()
 "#;
@@ -347,6 +466,21 @@ impl Probe for FlutterProbe {
                 profile.upload_throughput,
             ))
             .await?;
+        }
+
+        // Warm mode: load the page once to populate browser + SW cache
+        if warm::is_enabled() {
+            warm::notify_warming(self.name());
+            page.goto(url).await?;
+            stability::wait_for_stability(
+                &page,
+                Duration::from_secs(20),
+                1500,
+                &format!("{} (warm-up)", self.name()),
+                &start,
+            ).await;
+            page.goto("about:blank").await?;
+            tokio::time::sleep(Duration::from_millis(500)).await;
         }
 
         // Navigate
@@ -605,6 +739,180 @@ impl Probe for FlutterProbe {
                             None
                         },
                     });
+
+                    // ── 1. Deferred Loading / Code Splitting ──
+                    if let Some(deferred) = data.get("deferredChunks").and_then(|v| v.as_f64()) {
+                        let main_dart = data.get("mainDartSize").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        metrics.push(MetricResult {
+                            name: "Deferred Loading".to_string(),
+                            value: MetricValue::Bool(deferred > 0.0),
+                            unit: String::new(),
+                            score: if deferred > 0.0 { Score::Good } else if main_dart > 500_000.0 { Score::Poor } else { Score::NeedsWork },
+                            recommendation: if deferred == 0.0 && main_dart > 500_000.0 {
+                                Some(format!(
+                                    "No deferred imports detected with {:.0}KB app bundle — use `deferred as` imports to split routes into separate chunks loaded on demand",
+                                    main_dart / 1024.0
+                                ))
+                            } else if deferred > 0.0 {
+                                Some(format!("{} deferred chunks detected — good code splitting", deferred as i64))
+                            } else { None },
+                        });
+                    }
+
+                    // ── 2. Pre-Flutter Loading Experience ──
+                    let has_loading = data.get("hasLoadingIndicator").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let has_splash = data.get("hasSplashScreen").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let pre_flutter_count = data.get("preFlutterElementCount").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let has_loading_experience = has_loading || has_splash || pre_flutter_count > 0.0;
+
+                    metrics.push(MetricResult {
+                        name: "Pre-Flutter Loading Experience".to_string(),
+                        value: MetricValue::Bool(has_loading_experience),
+                        unit: String::new(),
+                        score: if has_loading_experience { Score::Good } else { Score::Poor },
+                        recommendation: if !has_loading_experience {
+                            Some("No loading indicator before Flutter bootstraps — users see a blank white screen for 2-5s while CanvasKit + Dart JS downloads. Add a CSS spinner or splash image in index.html".to_string())
+                        } else { None },
+                    });
+
+                    // ── 3. Critical Resource Preloading ──
+                    let has_main_preload = data.get("hasMainDartPreload").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let has_wasm_preload = data.get("hasWasmPreload").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let _preload_count = data.get("preloadCount").and_then(|v| v.as_f64()).unwrap_or(0.0);
+
+                    let mut missing = Vec::new();
+                    if !has_main_preload { missing.push("main.dart.js"); }
+                    if !has_wasm_preload { missing.push("canvaskit.wasm"); }
+
+                    metrics.push(MetricResult {
+                        name: "Critical Resource Preloading".to_string(),
+                        value: MetricValue::Bool(missing.is_empty()),
+                        unit: String::new(),
+                        score: if missing.is_empty() { Score::Good } else { Score::NeedsWork },
+                        recommendation: if !missing.is_empty() {
+                            Some(format!(
+                                "Missing <link rel=\"preload\"> for: {} — add preload hints in index.html to start downloading critical Flutter assets earlier",
+                                missing.join(", ")
+                            ))
+                        } else { None },
+                    });
+
+                    // ── 4. Icon Tree-Shaking ──
+                    let mat_icons_found = data.get("materialIconsFound").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let mat_icons_size = data.get("materialIconsSize").and_then(|v| v.as_f64()).unwrap_or(0.0);
+
+                    if mat_icons_found {
+                        let tree_shaken = mat_icons_size < 100_000.0;
+                        metrics.push(MetricResult {
+                            name: "Icon Tree-Shaking".to_string(),
+                            value: MetricValue::Text(if tree_shaken { format!("Tree-shaken ({:.0}KB)", mat_icons_size / 1024.0) } else { format!("Not tree-shaken ({:.0}KB)", mat_icons_size / 1024.0) }),
+                            unit: String::new(),
+                            score: if tree_shaken { Score::Good } else { Score::Poor },
+                            recommendation: if !tree_shaken {
+                                Some(format!(
+                                    "Material Icons font is {:.0}KB (likely unshaken) — build with `flutter build web --tree-shake-icons` to include only used icons, reducing to <50KB",
+                                    mat_icons_size / 1024.0
+                                ))
+                            } else { None },
+                        });
+                    }
+
+                    // ── 5. Flutter Semantics / Accessibility ──
+                    let semantics_enabled = data.get("semanticsEnabled").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let semantics_count = data.get("semanticsNodeCount").and_then(|v| v.as_f64()).unwrap_or(0.0);
+
+                    metrics.push(MetricResult {
+                        name: "Flutter Semantics".to_string(),
+                        value: MetricValue::Bool(semantics_enabled),
+                        unit: String::new(),
+                        score: if semantics_enabled { Score::Good } else { Score::Poor },
+                        recommendation: if !semantics_enabled {
+                            Some("Flutter accessibility semantics not detected — screen readers cannot interact with the app. Enable with `SemanticsBinding.instance.ensureSemantics()` or user interaction. Consider setting `RendererBinding.instance.setSemanticsEnabled(true)` at startup".to_string())
+                        } else {
+                            Some(format!("{} semantics nodes active", semantics_count as i64))
+                        },
+                    });
+
+                    // ── 6. Asset Cache Strategy ──
+                    let has_hashed = data.get("hasHashedFilenames").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let _main_cached = data.get("mainDartCached").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let _wasm_cached = data.get("wasmCached").and_then(|v| v.as_bool()).unwrap_or(false);
+
+                    metrics.push(MetricResult {
+                        name: "Asset Cache Strategy".to_string(),
+                        value: MetricValue::Text(if has_hashed { "Hash-based filenames".to_string() } else { "No content hashing".to_string() }),
+                        unit: String::new(),
+                        score: if has_hashed { Score::Good } else { Score::NeedsWork },
+                        recommendation: if !has_hashed {
+                            Some("Flutter assets don't use content-hashed filenames — enable with `--base-href` and ensure your hosting sets Cache-Control: immutable, max-age=31536000 for hashed assets".to_string())
+                        } else { None },
+                    });
+
+                    // ── 7. Compile Target Detection ──
+                    let compile_target = data.get("compileTarget").and_then(|v| v.as_str()).unwrap_or("unknown");
+                    metrics.push(make_text_metric(
+                        "Compile Target",
+                        compile_target,
+                        Score::Good,
+                        match compile_target {
+                            "dart2wasm" => Some("Using dart2wasm — smaller output, faster execution, requires WASM support in browser"),
+                            "dart2js" => Some("Using dart2js — wider browser compatibility, larger output; consider dart2wasm for modern browsers"),
+                            _ => None,
+                        },
+                    ));
+
+                    // ── 8. URL Strategy ──
+                    let hash_routing = data.get("hasHashRouting").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let _base_href = data.get("baseHref").and_then(|v| v.as_str()).unwrap_or("");
+
+                    metrics.push(MetricResult {
+                        name: "URL Strategy".to_string(),
+                        value: MetricValue::Text(if hash_routing { "Hash (#/)".to_string() } else { "Path-based".to_string() }),
+                        unit: String::new(),
+                        score: if hash_routing { Score::NeedsWork } else { Score::Good },
+                        recommendation: if hash_routing {
+                            Some("Using hash-based URL strategy (#/) — hurts SEO and deep linking. Switch to `usePathUrlStrategy()` with proper server-side routing configuration".to_string())
+                        } else { None },
+                    });
+
+                    // ── 9. SEO Readiness ──
+                    let has_seo = data.get("hasSeoContent").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let has_noscript_fallback = data.get("hasNoscriptFallback").and_then(|v| v.as_bool()).unwrap_or(false);
+
+                    metrics.push(MetricResult {
+                        name: "SEO Readiness".to_string(),
+                        value: MetricValue::Bool(has_seo),
+                        unit: String::new(),
+                        score: if has_seo { Score::Good } else { Score::Poor },
+                        recommendation: if !has_seo {
+                            Some("No SEO metadata detected — Flutter canvas apps are invisible to search engines. Add meta description, Open Graph tags, and <noscript> fallback content in index.html".to_string())
+                        } else { None },
+                    });
+
+                    if !has_noscript_fallback {
+                        metrics.push(MetricResult {
+                            name: "Noscript Fallback".to_string(),
+                            value: MetricValue::Bool(false),
+                            unit: String::new(),
+                            score: Score::NeedsWork,
+                            recommendation: Some("No <noscript> fallback — add meaningful content for users/bots with JavaScript disabled".to_string()),
+                        });
+                    }
+
+                    // ── 10. CanvasKit Source ──
+                    let ck_source = data.get("canvaskitSource").and_then(|v| v.as_str()).unwrap_or("unknown");
+                    if ck_source != "unknown" {
+                        metrics.push(make_text_metric(
+                            "CanvasKit Source",
+                            ck_source,
+                            Score::Good,
+                            match ck_source {
+                                "cdn" => Some("CanvasKit loaded from CDN — benefits from cross-site caching, may already be in user's browser cache"),
+                                "self-hosted" => Some("CanvasKit self-hosted — full control over caching and availability; ensure proper Cache-Control headers"),
+                                _ => None,
+                            },
+                        ));
+                    }
                 }
             }
         }
@@ -627,7 +935,7 @@ impl Probe for FlutterProbe {
                     metrics.push(make_metric("JS Heap Total", metric.value, "bytes"));
                 }
                 "Nodes" => {
-                    let mut m = make_metric("DOM Nodes", metric.value, "nodes");
+                    let mut m = make_metric("DOM Size", metric.value, "nodes");
                     // Flutter canvas apps should have very few DOM nodes
                     if metric.value < 200.0 {
                         m.recommendation =

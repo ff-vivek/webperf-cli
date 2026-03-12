@@ -73,26 +73,33 @@ class RecommendationTile extends StatelessWidget {
     );
   }
 
-  Color _badgeColor(String priority) {
-    switch (priority) {
-      case 'high':
-        return const Color(0xFFF38BA8);
-      case 'medium':
-        return const Color(0xFFFAB387);
-      default:
-        return const Color(0xFF7F849C);
-    }
-  }
+  Color _badgeColor(String priority) => priorityColor(priority);
+  String _badgeText(String priority) => priorityLabel(priority);
+}
 
-  String _badgeText(String priority) {
-    switch (priority) {
-      case 'high':
-        return 'HIGH';
-      case 'medium':
-        return 'MED';
-      default:
-        return 'LOW';
-    }
+Color priorityColor(String priority) {
+  switch (priority) {
+    case 'critical':
+      return const Color(0xFFEE4444);
+    case 'high':
+      return const Color(0xFFF38BA8);
+    case 'medium':
+      return const Color(0xFFFAB387);
+    default:
+      return const Color(0xFF7F849C);
+  }
+}
+
+String priorityLabel(String priority) {
+  switch (priority) {
+    case 'critical':
+      return 'CRIT';
+    case 'high':
+      return 'HIGH';
+    case 'medium':
+      return 'MED';
+    default:
+      return 'LOW';
   }
 }
 
@@ -158,19 +165,12 @@ class _PriorityGroup extends StatelessWidget {
     required this.onToggle,
   });
 
-  Color get _headerColor {
-    switch (priority) {
-      case 'high':
-        return const Color(0xFFF38BA8);
-      case 'medium':
-        return const Color(0xFFFAB387);
-      default:
-        return const Color(0xFF7F849C);
-    }
-  }
+  Color get _headerColor => priorityColor(priority);
 
   String get _label {
     switch (priority) {
+      case 'critical':
+        return 'Critical';
       case 'high':
         return 'High Priority';
       case 'medium':
@@ -234,6 +234,279 @@ class _PriorityGroup extends StatelessWidget {
           ),
         const SizedBox(height: 4),
       ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// AI Recommendations Panel
+// ---------------------------------------------------------------------------
+
+class AiRecommendationsPanel extends StatelessWidget {
+  final List<AiRecommendation> recommendations;
+
+  const AiRecommendationsPanel({super.key, required this.recommendations});
+
+  @override
+  Widget build(BuildContext context) {
+    if (recommendations.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: recommendations.map((r) => _AiRecCard(rec: r)).toList(),
+    );
+  }
+}
+
+class _AiRecCard extends StatefulWidget {
+  final AiRecommendation rec;
+
+  const _AiRecCard({required this.rec});
+
+  @override
+  State<_AiRecCard> createState() => _AiRecCardState();
+}
+
+class _AiRecCardState extends State<_AiRecCard> {
+  bool _expanded = false;
+
+  Color get _pColor => priorityColor(widget.rec.normalisedPriority);
+
+  Color get _effortColor {
+    switch (widget.rec.effort.toLowerCase()) {
+      case 'quick-win':
+        return const Color(0xFFA6E3A1);
+      case 'moderate':
+        return const Color(0xFFF9E2AF);
+      default:
+        return const Color(0xFFFAB387);
+    }
+  }
+
+  String get _effortLabel {
+    switch (widget.rec.effort.toLowerCase()) {
+      case 'quick-win':
+        return 'Quick Win';
+      case 'moderate':
+        return 'Moderate';
+      default:
+        return 'Significant';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => setState(() => _expanded = !_expanded),
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFF181825),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: _expanded
+                    ? _pColor.withAlpha(60)
+                    : const Color(0xFF313244),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Header row: priority badge + title + effort tag
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: _pColor.withAlpha(30),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: _pColor.withAlpha(80)),
+                      ),
+                      child: Text(
+                        priorityLabel(widget.rec.normalisedPriority),
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                          color: _pColor,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        widget.rec.title,
+                        style: const TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFFCDD6F4),
+                          height: 1.3,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: _effortColor.withAlpha(20),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        _effortLabel,
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: _effortColor,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(
+                      _expanded
+                          ? Icons.keyboard_arrow_up
+                          : Icons.keyboard_arrow_down,
+                      size: 16,
+                      color: const Color(0xFF7F849C),
+                    ),
+                  ],
+                ),
+
+                // Impact estimate
+                if (widget.rec.impactEstimate.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    widget.rec.impactEstimate,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 11,
+                      color: Color(0xFF00BCD4),
+                    ),
+                  ),
+                ],
+
+                // Expanded content
+                if (_expanded) ...[
+                  const SizedBox(height: 10),
+                  const Divider(color: Color(0xFF313244), height: 1),
+                  const SizedBox(height: 10),
+
+                  // Explanation
+                  Text(
+                    widget.rec.explanation,
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 12,
+                      color: Color(0xFFBAC2DE),
+                      height: 1.5,
+                    ),
+                  ),
+
+                  // Implementation steps
+                  if (widget.rec.implementation.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Implementation',
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF7F849C),
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ...widget.rec.implementation.asMap().entries.map((entry) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${entry.key + 1}. ',
+                              style: const TextStyle(
+                                fontFamily: 'JetBrainsMono',
+                                fontSize: 11,
+                                color: Color(0xFF00BCD4),
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                entry.value,
+                                style: const TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 12,
+                                  color: Color(0xFFBAC2DE),
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+
+                  // Code example
+                  if (widget.rec.codeExample != null &&
+                      widget.rec.codeExample!.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF11111B),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF313244)),
+                      ),
+                      child: SelectableText(
+                        widget.rec.codeExample!,
+                        style: const TextStyle(
+                          fontFamily: 'JetBrainsMono',
+                          fontSize: 11,
+                          color: Color(0xFFA6E3A1),
+                          height: 1.5,
+                        ),
+                      ),
+                    ),
+                  ],
+
+                  // Category tag
+                  if (widget.rec.category.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF313244),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        widget.rec.category,
+                        style: const TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 10,
+                          color: Color(0xFF7F849C),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

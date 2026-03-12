@@ -60,7 +60,7 @@ pub fn get_threshold(metric_name: &str) -> Option<Threshold> {
         // Runtime
         "FPS" => Some(Threshold { good: 55.0, poor: 30.0, lower_is_better: false }),
         "Long Tasks" => Some(Threshold { good: 2.0, poor: 8.0, lower_is_better: true }),
-        "Memory Usage" => Some(Threshold { good: 50_000_000.0, poor: 150_000_000.0, lower_is_better: true }),
+        // JS Heap thresholds are in the Flutter section below
         "DOM Size" => Some(Threshold { good: 800.0, poor: 3000.0, lower_is_better: true }),
 
         // Server
@@ -106,8 +106,20 @@ pub fn get_threshold(metric_name: &str) -> Option<Threshold> {
         "Empty Links" => Some(Threshold { good: 0.0, poor: 3.0, lower_is_better: true }),
         "Heading Levels Skipped" => Some(Threshold { good: 0.0, poor: 2.0, lower_is_better: true }),
 
+        // Main Thread Breakdown
+        "JS Scripting" => Some(Threshold { good: 2000.0, poor: 3500.0, lower_is_better: true }),
+        "Task Duration" => Some(Threshold { good: 3000.0, poor: 5000.0, lower_is_better: true }),
+        "Layout Duration" => Some(Threshold { good: 500.0, poor: 1500.0, lower_is_better: true }),
+        "Style Recalculation" => Some(Threshold { good: 500.0, poor: 1500.0, lower_is_better: true }),
+
         // Stability
         "Stabilization Time" => Some(Threshold { good: 5000.0, poor: 15000.0, lower_is_better: true }),
+
+        // Network Calls
+        "Network Requests" => Some(Threshold { good: 30.0, poor: 80.0, lower_is_better: true }),
+        "API Calls (fetch/XHR)" => Some(Threshold { good: 10.0, poor: 30.0, lower_is_better: true }),
+        "Unique Domains" => Some(Threshold { good: 5.0, poor: 15.0, lower_is_better: true }),
+        "3rd Party Domains" => Some(Threshold { good: 3.0, poor: 10.0, lower_is_better: true }),
 
         // Flutter Web specific
         "Canvas Render Time" => Some(Threshold { good: 2000.0, poor: 5000.0, lower_is_better: true }),

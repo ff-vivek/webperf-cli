@@ -1,7 +1,15 @@
 [package]
 name = "webperf-cli"
-version = "0.2.0"
+version = "1.0.0"
 edition = "2021"
+description = "Real-time website performance analyzer — Core Web Vitals, network waterfall, SEO, accessibility, and more"
+authors = ["Vivek Yadav"]
+license = "MIT"
+homepage = "https://github.com/ff-vivek/webperf-cli"
+repository = "https://github.com/ff-vivek/webperf-cli"
+readme = "README.md"
+keywords = ["web-performance", "core-web-vitals", "lighthouse", "seo", "accessibility"]
+categories = ["command-line-utilities", "web-programming"]
 
 [[bin]]
 name = "webperf"
@@ -63,3 +71,4 @@ tempfile = "3"
 [profile.release]
 opt-level = 3
 lto = true
+strip = true

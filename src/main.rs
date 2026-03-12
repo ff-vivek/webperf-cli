@@ -13,6 +13,7 @@ mod stability;
 mod throttle;
 mod types;
 mod utils;
+mod warm;
 
 use clap::Parser;
 use colored::*;
@@ -44,6 +45,7 @@ use url::Url;
   webperf https://example.com --ab https://staging.example.com --iterations 5
   webperf https://example.com --ai
   webperf https://example.com --ai --ai-detail comprehensive --ai-model claude-opus-4-6
+  webperf https://example.com --warm
   webperf https://example.com --config ./webperf.toml"
 )]
 struct Cli {
@@ -145,6 +147,10 @@ struct Cli {
     /// AI recommendation detail level: brief (top 3), standard (top 5-7), comprehensive (top 10+)
     #[arg(long, default_value = "standard")]
     ai_detail: String,
+
+    /// Warm/cached mode: load the page twice — first to fill cache, then measure repeat-visit performance
+    #[arg(long, default_value_t = false)]
+    warm: bool,
 }
 
 #[tokio::main]
@@ -254,6 +260,9 @@ async fn main() {
     } else {
         throttle::set_global(None);
     }
+
+    // Setup warm (cached) mode
+    warm::set_global(cli.warm);
 
     // Setup screenshot capture directory
     if let Some(ref dir) = cli.screenshots {
@@ -567,10 +576,13 @@ async fn main() {
                 "v0.2.0".dimmed()
             );
             println!("  {} {}", "Analyzing".white(), url.cyan().underline());
+            if cli.warm {
+                println!("  {} {}", "🔄".to_string(), "Warm/cached mode — measuring repeat-visit performance".yellow());
+            }
             println!("{}", "─".repeat(70).dimmed());
         }
 
-        let analysis = run_single_analysis(
+        let mut analysis = run_single_analysis(
             &url,
             timeout,
             &probe_filter,
@@ -583,6 +595,35 @@ async fn main() {
             wcag_level,
         )
         .await;
+
+        // AI-powered recommendations (opt-in with --ai) — run before output so JSON includes them
+        if cli.ai {
+            let tech_stack = rules_engine::detect_tech_stack(&analysis.probes);
+            if !json_mode {
+                println!(
+                    "\n  {} {}",
+                    "◉".cyan(),
+                    "Fetching AI-powered recommendations...".dimmed()
+                );
+            }
+            match ai_recs::get_ai_recommendations(
+                &analysis,
+                &tech_stack,
+                &cli.ai_model,
+                &cli.ai_detail,
+            ).await {
+                Ok(ai_recommendations) => {
+                    analysis.ai_recommendations = Some(ai_recommendations);
+                }
+                Err(e) => {
+                    eprintln!(
+                        "  {} AI recommendations failed: {}",
+                        "⚠".yellow(),
+                        e
+                    );
+                }
+            }
+        }
 
         match output_format.as_str() {
             "json" => Renderer::print_json_summary(&analysis),
@@ -601,7 +642,7 @@ async fn main() {
             _ => Renderer::print_summary(&analysis),
         }
 
-        // Enhanced rule-based recommendations (always runs)
+        // Enhanced rule-based & AI recommendations (text mode only)
         if !json_mode && output_format != "html" {
             let tech_stack = rules_engine::detect_tech_stack(&analysis.probes);
             let enhanced_recs = rules_engine::generate_enhanced_recommendations(&analysis.probes, &tech_stack);
@@ -609,30 +650,9 @@ async fn main() {
                 rules_engine::print_enhanced_recommendations(&enhanced_recs);
             }
 
-            // AI-powered recommendations (opt-in with --ai)
-            if cli.ai {
-                println!(
-                    "\n  {} {}",
-                    "◉".cyan(),
-                    "Fetching AI-powered recommendations...".dimmed()
-                );
-                match ai_recs::get_ai_recommendations(
-                    &analysis,
-                    &tech_stack,
-                    &cli.ai_model,
-                    &cli.ai_detail,
-                ).await {
-                    Ok(ai_recommendations) => {
-                        ai_recs::print_ai_recommendations(&ai_recommendations, false);
-                    }
-                    Err(e) => {
-                        eprintln!(
-                            "  {} AI recommendations failed: {}",
-                            "⚠".yellow(),
-                            e
-                        );
-                    }
-                }
+            // Print AI recs (already fetched above)
+            if let Some(ref ai_recs) = analysis.ai_recommendations {
+                ai_recs::print_ai_recommendations(ai_recs, false);
             }
         }
 
@@ -759,6 +779,8 @@ async fn run_single_analysis(
         overall_score,
         grade,
         recommendations,
+        ai_recommendations: None,
         waterfall: None,
+        screenshots: screenshots::collect_screenshot_entries(),
     }
 }

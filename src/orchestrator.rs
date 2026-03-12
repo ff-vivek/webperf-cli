@@ -1,11 +1,13 @@
 use crate::probes::{self, Probe};
 use crate::renderer::Renderer;
 use crate::types::ProbeResult;
+use crate::warm;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
 pub enum ProbeEvent {
     Started(String),
+    WarmingUp(String),
     Completed(ProbeResult),
     Failed(String, String),
     AllDone,
@@ -58,6 +60,18 @@ impl Orchestrator {
         let (tx, rx) = mpsc::channel::<ProbeEvent>(32);
         let renderer = Arc::new(Renderer::new(json_mode));
 
+        // Set up warm-up progress relay: warm::notify_warming() -> WarmingUp event
+        if warm::is_enabled() {
+            let (warm_tx, mut warm_rx) = mpsc::channel::<String>(16);
+            warm::set_progress_tx(warm_tx);
+            let event_tx = tx.clone();
+            tokio::spawn(async move {
+                while let Some(name) = warm_rx.recv().await {
+                    let _ = event_tx.send(ProbeEvent::WarmingUp(name)).await;
+                }
+            });
+        }
+
         let render_handle = {
             let renderer = renderer.clone();
             tokio::spawn(async move {
@@ -70,7 +84,9 @@ impl Orchestrator {
         for probe in probes {
             let tx = tx.clone();
             let url = self.url.clone();
-            let timeout = self.timeout.max(probe.timeout_secs());
+            let base_timeout = self.timeout.max(probe.timeout_secs());
+            // Warm mode needs extra time for the cache-warming first load
+            let timeout = if warm::is_enabled() { base_timeout + 30 } else { base_timeout };
 
             handles.push(tokio::spawn(async move {
                 let name = probe.name().to_string();

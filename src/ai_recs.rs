@@ -414,7 +414,9 @@ mod tests {
                 message: "Reduce LCP".to_string(),
                 expected_impact: "+10 points".to_string(),
             }],
+            ai_recommendations: None,
             waterfall: None,
+            screenshots: None,
         }
     }
 

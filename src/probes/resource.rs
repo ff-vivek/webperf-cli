@@ -18,10 +18,17 @@ struct ParsedData {
     lazy_loaded: u32,
     modern_format: u32,
     has_srcset: u32,
+    images_missing_dimensions: u32,
     font_preload_count: usize,
     preload_count: usize,
     prefetch_count: usize,
     dom_size: usize,
+    font_display_found: bool,
+    font_display_good: bool,
+    font_face_count: usize,
+    font_face_without_good_display: usize,
+    external_font_origins: Vec<String>,
+    font_preconnect_origins: Vec<String>,
 }
 
 fn parse_html(url: &str, html_text: &str, page_host: &str) -> ParsedData {
@@ -65,6 +72,7 @@ fn parse_html(url: &str, html_text: &str, page_host: &str) -> ParsedData {
     let mut lazy_loaded = 0u32;
     let mut modern_format = 0u32;
     let mut has_srcset = 0u32;
+    let mut images_missing_dimensions = 0u32;
 
     for el in document.select(&img_sel) {
         img_count += 1;
@@ -80,6 +88,9 @@ fn parse_html(url: &str, html_text: &str, page_host: &str) -> ParsedData {
         if attrs.attr("srcset").is_some() {
             has_srcset += 1;
         }
+        if attrs.attr("width").is_none() || attrs.attr("height").is_none() {
+            images_missing_dimensions += 1;
+        }
     }
 
     let font_preload_count = document.select(&font_preload_sel).count();
@@ -87,10 +98,126 @@ fn parse_html(url: &str, html_text: &str, page_host: &str) -> ParsedData {
     let prefetch_count = document.select(&prefetch_sel).count();
     let dom_size = document.select(&all_sel).count();
 
+    // --- Font performance analysis ---
+    let style_sel = Selector::parse("style").unwrap();
+    let link_stylesheet_sel = Selector::parse("link[rel='stylesheet']").unwrap();
+    let preconnect_sel = Selector::parse("link[rel='preconnect']").unwrap();
+
+    let good_display_values = ["swap", "optional", "fallback"];
+
+    // Collect all inline CSS text from <style> tags
+    let mut all_inline_css = String::new();
+    for el in document.select(&style_sel) {
+        all_inline_css.push_str(&el.inner_html());
+    }
+
+    // Count @font-face rules and check font-display within them
+    let font_face_count = all_inline_css.matches("@font-face").count();
+    let mut font_face_with_good_display: usize = 0;
+    let mut font_display_found = false;
+
+    // Split on @font-face and skip the first segment (text before first @font-face)
+    let segments: Vec<&str> = all_inline_css.split("@font-face").collect();
+    for block in segments.iter().skip(1) {
+        if let Some(fd_pos) = block.find("font-display") {
+            font_display_found = true;
+            // Extract the value after font-display: ...;
+            let after = &block[fd_pos..];
+            if let Some(colon_pos) = after.find(':') {
+                let value_part = &after[colon_pos + 1..];
+                let value = value_part.split(';').next().unwrap_or("").trim().to_lowercase();
+                if good_display_values.iter().any(|v| value == *v) {
+                    font_face_with_good_display += 1;
+                }
+            }
+        }
+    }
+
+    // Also check for font-display in inline style attributes or <style> tags (outside @font-face)
+    if !font_display_found && all_inline_css.contains("font-display") {
+        font_display_found = true;
+    }
+
+    // Check font-display in <link> stylesheet hrefs (Google Fonts URLs contain &display=swap)
+    let mut google_fonts_good_display: usize = 0;
+    for el in document.select(&link_stylesheet_sel) {
+        if let Some(href) = el.value().attr("href") {
+            let href_lower = href.to_lowercase();
+            if href_lower.contains("display=swap")
+                || href_lower.contains("display=optional")
+                || href_lower.contains("display=fallback")
+            {
+                font_display_found = true;
+                google_fonts_good_display += 1;
+            }
+        }
+    }
+
+    let _total_good_display = font_face_with_good_display + google_fonts_good_display;
+    let font_face_without_good_display = font_face_count.saturating_sub(font_face_with_good_display);
+    let font_display_good = font_display_found
+        && (font_face_count == 0 || font_face_without_good_display == 0);
+
+    // Detect external font origins from <link> tags
+    let font_cdn_domains = [
+        "fonts.googleapis.com",
+        "fonts.gstatic.com",
+        "use.typekit.net",
+        "fast.fonts.net",
+        "cloud.typography.com",
+        "use.fontawesome.com",
+        "kit.fontawesome.com",
+    ];
+    let mut external_font_origins: Vec<String> = Vec::new();
+    for el in document.select(&link_stylesheet_sel) {
+        if let Some(href) = el.value().attr("href") {
+            if let Ok(u) = Url::parse(&make_absolute(url, href)) {
+                let host = u.host_str().unwrap_or("").to_lowercase();
+                if font_cdn_domains.iter().any(|d| host == *d) {
+                    let origin = format!("{}://{}", u.scheme(), host);
+                    if !external_font_origins.contains(&origin) {
+                        external_font_origins.push(origin);
+                    }
+                }
+            }
+        }
+    }
+    // Also check font preload links for external origins
+    for el in document.select(&font_preload_sel) {
+        if let Some(href) = el.value().attr("href") {
+            if let Ok(u) = Url::parse(&make_absolute(url, href)) {
+                let host = u.host_str().unwrap_or("").to_lowercase();
+                if host != page_host && !host.is_empty() {
+                    let origin = format!("{}://{}", u.scheme(), host);
+                    if !external_font_origins.contains(&origin) {
+                        external_font_origins.push(origin);
+                    }
+                }
+            }
+        }
+    }
+
+    // Collect preconnect origins
+    let mut font_preconnect_origins: Vec<String> = Vec::new();
+    for el in document.select(&preconnect_sel) {
+        if let Some(href) = el.value().attr("href") {
+            let href_lower = href.to_lowercase();
+            if font_cdn_domains.iter().any(|d| href_lower.contains(d)) {
+                if !font_preconnect_origins.contains(&href_lower) {
+                    font_preconnect_origins.push(href_lower);
+                }
+            }
+        }
+    }
+
     ParsedData {
         js_urls, css_urls, third_party_scripts, inline_script_count,
         img_count, lazy_loaded, modern_format, has_srcset,
+        images_missing_dimensions,
         font_preload_count, preload_count, prefetch_count, dom_size,
+        font_display_found, font_display_good,
+        font_face_count, font_face_without_good_display,
+        external_font_origins, font_preconnect_origins,
     }
 }
 
@@ -177,6 +304,16 @@ impl Probe for ResourceProbe {
                 Some("Use srcset for responsive images to serve correct sizes".to_string())
             } else { None },
         });
+        let missing_dims = data.images_missing_dimensions;
+        metrics.push(MetricResult {
+            name: "Images Missing Dimensions".to_string(),
+            value: MetricValue::Number(missing_dims as f64),
+            unit: "count".to_string(),
+            score: if missing_dims == 0 { Score::Good } else if missing_dims <= 2 { Score::NeedsWork } else { Score::Poor },
+            recommendation: if missing_dims > 0 {
+                Some("Add width and height attributes to all <img> tags to prevent layout shifts".to_string())
+            } else { None },
+        });
 
         metrics.push(MetricResult {
             name: "Font Preloads".to_string(),
@@ -185,6 +322,89 @@ impl Probe for ResourceProbe {
             score: Score::Good,
             recommendation: None,
         });
+
+        // Font Display Strategy
+        let has_custom_fonts = data.font_face_count > 0
+            || data.font_preload_count > 0
+            || !data.external_font_origins.is_empty();
+        let font_display_score = if !has_custom_fonts {
+            Score::Good
+        } else if data.font_display_good {
+            Score::Good
+        } else {
+            Score::NeedsWork
+        };
+        metrics.push(MetricResult {
+            name: "Font Display Strategy".to_string(),
+            value: MetricValue::Bool(data.font_display_found),
+            unit: String::new(),
+            score: font_display_score.clone(),
+            recommendation: if font_display_score != Score::Good {
+                Some("Add font-display: swap (or optional) to @font-face rules to prevent invisible text (FOIT)".to_string())
+            } else { None },
+        });
+
+        // FOIT Risk
+        let foit_score = if !has_custom_fonts {
+            Score::Good
+        } else if data.font_face_without_good_display == 0 && data.font_display_good {
+            Score::Good
+        } else if data.font_face_without_good_display > 1 {
+            Score::Poor
+        } else {
+            Score::NeedsWork
+        };
+        let foit_label = match &foit_score {
+            Score::Good => "Low",
+            Score::NeedsWork => "Medium",
+            Score::Poor => "High",
+        };
+        metrics.push(MetricResult {
+            name: "FOIT Risk".to_string(),
+            value: MetricValue::Text(foit_label.to_string()),
+            unit: String::new(),
+            score: foit_score.clone(),
+            recommendation: match foit_score {
+                Score::Good => None,
+                Score::NeedsWork => Some("Fonts detected without font-display strategy — add font-display: swap or optional to @font-face rules".to_string()),
+                Score::Poor => Some("Multiple fonts without font-display — high risk of Flash of Invisible Text (FOIT). Add font-display: swap or optional to all @font-face rules".to_string()),
+            },
+        });
+
+        // Font Preconnect
+        let missing_preconnects: Vec<&String> = data.external_font_origins.iter()
+            .filter(|origin| {
+                !data.font_preconnect_origins.iter().any(|pc| pc.contains(origin.as_str()))
+            })
+            .collect();
+        let font_preconnect_score = if data.external_font_origins.is_empty() {
+            Score::Good
+        } else if missing_preconnects.is_empty() {
+            Score::Good
+        } else {
+            Score::NeedsWork
+        };
+        metrics.push(MetricResult {
+            name: "Font Preconnect".to_string(),
+            value: MetricValue::Text(
+                if data.external_font_origins.is_empty() {
+                    "No external fonts".to_string()
+                } else {
+                    format!("{}/{} origins preconnected",
+                        data.external_font_origins.len() - missing_preconnects.len(),
+                        data.external_font_origins.len())
+                }
+            ),
+            unit: String::new(),
+            score: font_preconnect_score.clone(),
+            recommendation: if font_preconnect_score != Score::Good {
+                Some(format!(
+                    "Add <link rel=\"preconnect\"> for font origins: {}",
+                    missing_preconnects.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+                ))
+            } else { None },
+        });
+
         metrics.push(MetricResult {
             name: "Resource Hints".to_string(),
             value: MetricValue::Text(format!("{} preload, {} prefetch", data.preload_count, data.prefetch_count)),

@@ -1,1 +1,7 @@
 /target
+*.DS_Store
+webperf_app/build/
+webperf_app/.dart_tool/
+/dist/
+*.dmg
+*.zip
