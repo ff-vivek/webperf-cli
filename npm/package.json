@@ -1,0 +1,44 @@
+{
+  "name": "webperf-cli",
+  "version": "1.0.0",
+  "description": "Real-time website performance analyzer — Core Web Vitals, network waterfall, SEO, accessibility, and more",
+  "keywords": [
+    "web-performance",
+    "core-web-vitals",
+    "lighthouse",
+    "seo",
+    "accessibility",
+    "performance-budget",
+    "cli"
+  ],
+  "author": "Vivek Yadav",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ff-vivek/webperf-cli"
+  },
+  "homepage": "https://github.com/ff-vivek/webperf-cli#readme",
+  "bin": {
+    "webperf": "bin/webperf.js"
+  },
+  "scripts": {
+    "postinstall": "node scripts/install.js"
+  },
+  "files": [
+    "bin/",
+    "scripts/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=16"
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ]
+}

@@ -5,3 +5,4 @@ webperf_app/.dart_tool/
 /dist/
 *.dmg
 *.zip
+npm/native/
